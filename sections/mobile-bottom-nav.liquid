@@ -1,0 +1,345 @@
+{%- comment -%}
+  Mobile Bottom Nav — Pillow Fights
+  - Homepage-only (guarded below AND meant to be added only to the Home template)
+  - Mobile-only (hidden at >=750px)
+  - Menu / Search buttons proxy-click the theme's existing header controls
+  - WhatsApp opens a wa.me chat
+  - New In links to a merchant-selected collection (theme editor setting)
+  - Rewards opens the Smile.io launcher if installed, else falls back to a URL
+{%- endcomment -%}
+
+{%- if template == 'index' -%}
+  {%- assign wa_number = section.settings.whatsapp_number | remove: '+' | remove: ' ' -%}
+
+  <style>
+    #shopify-section-{{ section.id }} {
+      display: none;
+    }
+
+    @media screen and (max-width: 749px) {
+      #shopify-section-{{ section.id }} {
+        display: block;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 50;
+        pointer-events: none;
+      }
+    }
+
+    .pf-bottom-nav {
+      pointer-events: auto;
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      background: {{ section.settings.background_color }};
+      border-top: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
+      padding: 8px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+      gap: 2px;
+    }
+
+    .pf-bottom-nav__item {
+      flex: 1 1 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: none;
+      border: none;
+      padding: 4px 2px;
+      font-family: inherit;
+      color: {{ section.settings.text_color }};
+      text-decoration: none;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .pf-bottom-nav__icon {
+      width: 24px;
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pf-bottom-nav__icon svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .pf-bottom-nav__icon--whatsapp {
+      width: 28px;
+      height: 28px;
+      background: #25d366;
+      border-radius: 50%;
+    }
+
+    .pf-bottom-nav__icon--whatsapp svg {
+      width: 60%;
+      height: 60%;
+      margin: 20% auto;
+    }
+
+    .pf-bottom-nav__label {
+      font-size: 11px;
+      line-height: 1;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    /* Smile.io renders its own floating launcher in a cross-origin iframe
+       (no public JS API to trigger it from our button — see script below).
+       On mobile we nudge Smile's real launcher up so it sits clear of our
+       bottom nav instead of overlapping it. */
+    @media screen and (max-width: 749px) {
+      #smile-ui-lite-launcher-frame-container {
+        bottom: 76px !important;
+      }
+    }
+  </style>
+
+  <div class="pf-bottom-nav" id="pf-bottom-nav-{{ section.id }}">
+    <button
+      type="button"
+      class="pf-bottom-nav__item"
+      data-pf-action="menu"
+      aria-label="{{ 'header.general.open_menu' | t }}"
+    >
+      <span class="pf-bottom-nav__icon">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="3" width="7" height="7" rx="1.2"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.2"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.2"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.2"></rect>
+        </svg>
+      </span>
+      <span class="pf-bottom-nav__label">{{ section.settings.menu_label | default: 'Menu' }}</span>
+    </button>
+
+    <button
+      type="button"
+      class="pf-bottom-nav__item"
+      data-pf-action="search"
+      aria-label="{{ 'header.general.open_search' | t }}"
+    >
+      <span class="pf-bottom-nav__icon">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+      </span>
+      <span class="pf-bottom-nav__label">{{ section.settings.search_label | default: 'Search' }}</span>
+    </button>
+
+    <a
+      class="pf-bottom-nav__item"
+      href="https://wa.me/{{ wa_number }}"
+      target="_blank"
+      rel="noopener"
+      aria-label="{{ section.settings.whatsapp_label | default: 'WhatsApp' }}"
+    >
+      <span class="pf-bottom-nav__icon pf-bottom-nav__icon--whatsapp">
+        <svg viewBox="0 0 24 24" fill="#ffffff">
+          <path d="M12.01 2C6.48 2 2 6.48 2 12c0 1.77.46 3.45 1.32 4.94L2 22l5.2-1.29A9.94 9.94 0 0 0 12.01 22C17.53 22 22 17.52 22 12S17.53 2 12.01 2Zm5.68 14.13c-.24.67-1.4 1.28-1.93 1.35-.5.07-1.11.1-1.79-.12a12.7 12.7 0 0 1-4.4-2.6 12.9 12.9 0 0 1-2.6-4.4c-.22-.68-.19-1.29-.12-1.79.07-.53.68-1.69 1.35-1.93.32-.12.7-.06.9.15l1.36 1.9c.16.22.19.5.08.75l-.62 1.35a.6.6 0 0 0 .05.6c.4.6 1.06 1.36 1.75 1.95.6.5 1.24.87 1.83 1.12.24.1.44.05.6-.08l1.2-.95a.6.6 0 0 1 .68-.04l2.03 1.19c.24.14.32.5.13.9Z"/>
+        </svg>
+      </span>
+      <span class="pf-bottom-nav__label">{{ section.settings.whatsapp_label | default: 'WhatsApp' }}</span>
+    </a>
+
+    <a
+      class="pf-bottom-nav__item"
+      href="{% if section.settings.new_in_collection != blank %}{{ section.settings.new_in_collection.url }}{% else %}{{ routes.all_products_collection_url }}{% endif %}"
+      aria-label="{{ section.settings.new_in_label | default: 'New In' }}"
+    >
+      <span class="pf-bottom-nav__icon">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M20.59 13.41 12 22l-8-8 8.59-8.59A2 2 0 0 1 14 5h5a2 2 0 0 1 2 2v5a2 2 0 0 1-.59 1.41Z"></path>
+          <circle cx="16.5" cy="8.5" r="1"></circle>
+        </svg>
+      </span>
+      <span class="pf-bottom-nav__label">{{ section.settings.new_in_label | default: 'New In' }}</span>
+    </a>
+
+    <a
+      class="pf-bottom-nav__item"
+      href="{{ section.settings.rewards_url | default: '/pages/rewards' }}"
+      data-pf-action="rewards"
+      aria-label="{{ section.settings.rewards_label | default: 'Rewards' }}"
+    >
+      <span class="pf-bottom-nav__icon">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="30"
+          height="30"
+          viewBox="0 0 30 30"
+          xmlns:xlink="http://www.w3.org/1999/xlink"
+        >
+          <path fill="000" fill-rule="evenodd" d="M8 8V7a5 5 0 0 1 10 0v1h3.446a2 2 0 0 1 1.991 1.818l.42 4.597a1 1 0 0 1-1.992.182L21.445 10H18v2a1 1 0 0 1-2 0v-2h-6v2a1 1 0 0 1-2 0v-2H4.554a165320.029 165320.029 0 0 0-1.457 16H15a1 1 0 0 1 0 2H2.548a1.5 1.5 0 0 1-1.5-1.5c.008-.15.008-.15.027-.353l.071-.78.283-3.113L2.563 9.818A2 2 0 0 1 4.554 8H8zm2 0h6V7a3 3 0 0 0-6 0v1zm18.002 9.76a3.854 3.854 0 0 1-.13 5.535l-4.643 4.616a1 1 0 0 1-1.41 0l-4.646-4.613c-.041-.044-.085-.086-.127-.13a3.854 3.854 0 0 1 0-5.408c1.477-1.494 4.527-1.099 5.478 1.202.96-2.298 4-2.696 5.478-1.202z"/>
+        </svg>
+      </span>
+      <span class="pf-bottom-nav__label">{{ section.settings.rewards_label | default: 'Rewards' }}</span>
+    </a>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.getElementById('pf-bottom-nav-{{ section.id }}');
+      if (!root) return;
+
+      var menuBtn = root.querySelector('[data-pf-action="menu"]');
+      if (menuBtn) {
+        menuBtn.addEventListener('click', function () {
+          var trigger = document.querySelector('[aria-controls="sidebar-menu"]');
+          if (trigger) {
+            trigger.click();
+          }
+        });
+      }
+
+      var searchBtn = root.querySelector('[data-pf-action="search"]');
+      if (searchBtn) {
+        searchBtn.addEventListener('click', function () {
+          var trigger = document.querySelector('a[aria-controls^="header-search-"]');
+          if (trigger) {
+            trigger.click();
+          } else {
+            window.location.href = {{ routes.search_url | json }};
+          }
+        });
+      }
+
+      // Note on Rewards: Smile.io's launcher renders inside a cross-origin
+      // iframe (#smile-lite-launcher-frame) with no public JS API, so a
+      // synthetic click from this button cannot open it — browsers block
+      // scripted clicks into cross-origin iframes for security. Smile's own
+      // launcher is repositioned via CSS above to sit just above this nav bar
+      // instead. This button falls back to rewards_url (a rewards/VIP info page).
+    })();
+  </script>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Mobile Bottom Nav",
+  "tag": "div",
+  "class": "pf-mobile-bottom-nav-section",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Shows only on the Home page and only on mobile (below 750px). Add this section to the Home template only."
+    },
+    {
+      "type": "color",
+      "id": "background_color",
+      "label": "Background color",
+      "default": "#f2eee8"
+    },
+    {
+      "type": "color",
+      "id": "text_color",
+      "label": "Icon / label color",
+      "default": "#1f1f1f"
+    },
+    {
+      "type": "header",
+      "content": "Menu"
+    },
+    {
+      "type": "text",
+      "id": "menu_label",
+      "label": "Label",
+      "default": "Menu"
+    },
+    {
+      "type": "header",
+      "content": "Search"
+    },
+    {
+      "type": "text",
+      "id": "search_label",
+      "label": "Label",
+      "default": "Search"
+    },
+    {
+      "type": "header",
+      "content": "WhatsApp"
+    },
+    {
+      "type": "text",
+      "id": "whatsapp_number",
+      "label": "WhatsApp number (with country code, no + or spaces)",
+      "default": "919818821453"
+    },
+    {
+      "type": "text",
+      "id": "whatsapp_label",
+      "label": "Label",
+      "default": "WhatsApp"
+    },
+    {
+      "type": "header",
+      "content": "New In"
+    },
+    {
+      "type": "collection",
+      "id": "new_in_collection",
+      "label": "Collection to link to"
+    },
+    {
+      "type": "text",
+      "id": "new_in_label",
+      "label": "Label",
+      "default": "New In"
+    },
+    {
+      "type": "header",
+      "content": "Rewards"
+    },
+    {
+      "type": "paragraph",
+      "content": "Smile.io's launcher renders in a secure iframe and can't be triggered by this button (browser security), so Smile's own floating badge is nudged above this bar via CSS instead. This button links to the URL below (e.g. a Rewards/VIP info page)."
+    },
+    {
+      "type": "url",
+      "id": "rewards_url",
+      "label": "Link"
+    },
+    {
+      "type": "text",
+      "id": "rewards_label",
+      "label": "Label",
+      "default": "Rewards"
+    }
+  ],
+  "presets": [
+    {
+      "name": "Mobile Bottom Nav"
+    }
+  ]
+}
+{% endschema %}

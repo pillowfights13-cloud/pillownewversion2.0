@@ -1,0 +1,233 @@
+<!doctype html>
+
+<html lang="{{ request.locale.iso_code }}" dir="{% render 'direction' %}">
+  <head>
+
+    {% if request.page_type == 'thank_you' %}
+    <script src="https://apis.google.com/js/platform.js?onload=renderOptIn" async defer></script>
+
+    <script>
+      window.renderOptIn = function() {
+        window.gapi.load('surveyoptin', function() {
+          window.gapi.surveyoptin.render({
+            "merchant_id": 5640006327,
+            "order_id": "{{ order.order_number }}",
+            "email": "{{ order.email }}",
+            "delivery_country": "{{ order.shipping_address.country_code }}",
+            "estimated_delivery_date": "{{ order.created_at | date: '%s' | plus: 345600 | date: '%Y-%m-%d' }}"
+          });
+        });
+      }
+    </script>
+{% endif %}
+
+
+    {%- if settings.favicon -%}
+      <link rel="shortcut icon" href="{{ settings.favicon | image_url: width: 96 }}">
+      <link rel="apple-touch-icon" href="{{ settings.favicon | image_url: width: 180 }}">
+    {%- endif -%}
+    {%- render 'social-meta-tags' -%}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% if page_title == blank %}{{ shop.name }}{% else %}{{ page_title }}{% if current_page != 1 %} &ndash; {{ 'general.page' | t: page: current_page }}{% endif %}{% endif %}</title>
+
+    {% comment %} Add the robort no index for the collection page {% endcomment %}
+     {% if collection.metafields.custom.noindex == true %}
+      <meta name="robots" content="noindex, follow">
+    {% endif %}
+
+
+    {%- if page_description -%}
+      <meta name="description" content="{{ page_description | escape }}">
+    {%- endif -%}
+
+    <link rel="canonical" href="{{ canonical_url }}">
+
+    {%- comment -%}Few prefetch to increase performance on commonly used third-parties{%- endcomment -%}
+    <link href="https://fonts.shopifycdn.com" crossorigin>
+
+    {%- unless settings.heading_font.system? -%}
+      <link href="{{ settings.heading_font | font_url }}" as="font" type="font/woff2" crossorigin>
+    {%- endunless -%}
+
+    {%- unless settings.text_font.system? -%}
+      <link href="{{ settings.text_font | font_url }}" as="font" type="font/woff2" crossorigin>
+    {%- endunless -%}
+
+    {%- render 'microdata-schema' -%}
+    {%- render 'css-variables' -%}
+    {%- render 'js-variables' -%}
+
+    {%- if request.page_type == 'gift_card' -%}
+      <script src="{{ 'vendor/qrcode.js' | shopify_asset_url }}" defer></script>
+    {%- endif -%}
+
+    <script>
+      if (!(HTMLScriptElement.supports && HTMLScriptElement.supports('importmap'))) {
+        const importMapPolyfill = document.createElement('script');
+        importMapPolyfill.async = true;
+        importMapPolyfill.src = "{{ 'es-module-shims.min.js' | asset_url }}";
+
+        document.head.appendChild(importMapPolyfill);
+      }
+    </script>
+
+    <script type="importmap">
+      {%- comment -%}On Safari 16.3 and lower, a polyfill is used to load importmap{%- endcomment -%}
+      {
+        "imports": {
+          "vendor": "{{ 'vendor.min.js' | asset_url }}",
+          "theme": "{{ 'theme.js' | asset_url }}",
+          "photoswipe": "{{ 'photoswipe.min.js' | asset_url }}"
+        }
+      }
+    </script>
+
+    <script defer="defer" type="module" src="{{ 'vendor.min.js' | asset_url }}"></script>
+    <script type="module" src="{{ 'theme.js' | asset_url }}"></script>
+
+      <!-- Swiper CSS -->
+      <link href="https://unpkg.com/swiper/swiper-bundle.min.css" rel="stylesheet" type="text/css" media="print" onload="this.media='all'">
+      <noscript><link href="https://unpkg.com/swiper/swiper-bundle.min.css" rel="stylesheet"></noscript>
+      <!-- Swiper Css Ends -->
+
+
+      {{ content_for_header }}
+          {{- 'theme.css' | asset_url | stylesheet_tag: preload: true -}}
+        <script defer='defer' >
+        window.addEventListener("load", function () {
+          (function(c,l,a,r,i,t,y){
+              c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+              t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+              y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+          })(window, document, "clarity", "script", "td1cfreqkk");
+        });
+      </script>
+
+
+
+
+      {% render 'sr-checkout' %}
+
+    {%- comment -%}
+  Lazy-load GTM: loads during browser idle, on first user interaction,
+  or after a short timeout. Keeps a minimal dataLayer so tags fired
+  later still get page info.
+{%- endcomment -%}
+
+<script>
+  (function() {
+    var containerId = 'GTM-ND49G74K'; // <-- replace with your GTM ID
+
+    // Minimal dataLayer available early
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      'gtm.start': new Date().getTime(),
+      'event': 'gtm.initialized',
+      'page_type': '{{ request.page_type }}',
+      'page_title': {{ page_title | json }},
+      'shop': {{ shop.permanent_domain | json }}
+    });
+
+    function insertGTM() {
+      if (window.__gtm_lazy_loaded) return;
+      window.__gtm_lazy_loaded = true;
+      var s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://www.googletagmanager.com/gtm.js?id=' + containerId;
+      document.head.appendChild(s);
+    }
+
+    // Preferred: use requestIdleCallback when available
+    if ('requestIdleCallback' in window) {
+      requestIdleCallback(function () { insertGTM(); }, { timeout: 2000 });
+    } else {
+      // Fallback: load after page load + short delay
+      window.addEventListener('load', function () { setTimeout(insertGTM, 1500); });
+    }
+
+    // Also load earlier if user interacts (fast experience)
+    ['scroll', 'mousemove', 'keydown', 'touchstart'].forEach(function(evt) {
+      window.addEventListener(evt, insertGTM, { once:true, passive:true });
+    });
+  })();
+</script>
+
+<meta name="google-site-verification" content="rqKbhJJR_oQwf86_fenn9w2A92TKDtzkbnfEJiosH1U" />
+</head>
+
+  {% liquid
+    assign features_class = ''
+
+    if settings.show_button_transition
+      assign features_class = features_class | append: 'features--button-transition '
+    endif
+
+    if settings.show_image_zoom_on_hover
+      assign features_class = features_class | append: 'features--zoom-image '
+    endif
+
+    if settings.show_page_transition
+      assign features_class = features_class | append: 'features--page-transition '
+    endif
+  %}
+
+  <body class="{{ features_class }} color-scheme color-scheme--{{ settings.default_color_scheme.id }}">
+
+
+    <!-- Google Tag Manager (noscript) -->
+    <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-ND49G74K"
+    height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+    <!-- End Google Tag Manager (noscript) -->
+
+
+    {%- render 'shadow-dom-templates' -%}
+
+    <loading-bar class="loading-bar" aria-hidden="true"></loading-bar>
+    <a href="#main" allow-hash-change class="skip-to-content sr-only">{{ 'general.accessibility.skip_to_content' | t }}</a>
+
+    <span id="header-scroll-tracker" style="position: absolute; width: 1px; height: 1px; top: var(--header-scroll-tracker-offset, 10px); left: 0;">
+      {%- comment -%}
+        This allows our theme to track when the user has scrolled a given amount of pixels, without relying on a global scroll listener. This helps
+        to improve performance and reduce reflows.
+      {%- endcomment -%}
+    </span>
+
+    {%- if request.page_type != 'password' -%}
+      {%- sections 'header-group' -%}
+      {%- sections 'overlay-group' -%}
+    {%- endif -%}
+
+    <main id="main" class="anchor">
+      {{ content_for_layout }}
+
+      {%- comment -%}
+      IMPLEMENTATION NOTE: For best semantics, having the footer group outside the main would be slightly better, but
+        moving it inside the main allows to have all the sections (including sections inside the footer group) to be
+        consecutive, and hence having a cleaner margin collapsing management.
+      {%- endcomment -%}
+      {%- if request.page_type != 'password' -%}
+        {%- sections 'footer-group' -%}
+      {%- endif -%}
+
+
+    
+    </main>
+{% comment %} 
+      <!-- Created the snow canavas -->
+      <div class="snowfall-effect">
+          <canvas id="snowCanvas"></canvas>
+      </div>
+
+
+      {{ 'snowfall-effect.css' | asset_url | stylesheet_tag }}
+
+        <!-- Swiper js script -->
+        <script src="https://unpkg.com/swiper/swiper-bundle.min.js" defer></script>
+        <!-- end swiper js -->
+         <script defer src="{{ 'snowfall-effect.js' | asset_url }}"></script> {% endcomment %}
+
+   {% comment %} {% render 'pillow-fights-popup' %} {% endcomment %}
+
+  </body>
+</html>

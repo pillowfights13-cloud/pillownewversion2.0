@@ -1,0 +1,1197 @@
+{% comment %}
+  ============================================================
+  BUNDLE BUILDER — custom collection bundle section
+  Pixel Caption / Pillow Fights
+
+  HOW IT WORKS
+  1. Products render server-side from the chosen collection (Liquid).
+  2. Selection lives in LOCAL STATE only. Nothing is written to the Shopify
+     cart while the customer is building — picking, swapping and removing
+     products leaves the cart completely untouched.
+  3. The cart is written to ONLY on an explicit commit. A commit EMPTIES the
+     cart first, so the order is exactly the bundle and nothing else:
+       - "Add box to cart"  -> /cart/clear.js + /cart/add.js, reset the builder.
+       - "Checkout"         -> /cart/clear.js + /cart/add.js, then call
+                               shiprocketCheckoutEvents.buyCart() directly.
+     If the shopper never presses either button, the cart is never touched.
+  4. The discount itself is applied by Shiprocket. This section only
+     DISPLAYS the offer maths so the customer sees the saving.
+
+  INSTALL
+  - Save as sections/bundle-builder.liquid
+  - Add to a collection template (or any template) via the theme editor.
+  - Set the Shiprocket button selector in section settings.
+  ============================================================
+{% endcomment %}
+
+{%- liquid
+  assign s = section.settings
+  assign coll = s.collection | default: collection
+  assign req = s.bundle_size
+-%}
+
+<style>
+  #bb-{{ section.id }} {
+    --bb-btn-bg: {{ s.btn_bg }};
+    --bb-btn-text: {{ s.btn_text }};
+    --bb-added-bg: {{ s.added_bg }};
+    --bb-added-text: {{ s.added_text }};
+    --bb-bar-bg: {{ s.bar_bg }};
+    --bb-bar-text: {{ s.bar_text }};
+    --bb-accent: {{ s.accent }};
+    --bb-radius: {{ s.radius }}px;
+    --bb-card-radius: {{ s.card_radius }}px;
+    --bb-gap: 12px;
+    padding: {{ s.padding_top }}px 0 calc({{ s.padding_bottom }}px + 150px);
+  }
+
+  #bb-{{ section.id }} * { box-sizing: border-box; }
+  #bb-{{ section.id }}, #bb-{{ section.id }} button, #bb-{{ section.id }} input { font-family: inherit; }
+  .bb-modal, .bb-modal button { font-family: inherit; }
+
+  .bb-wrap { max-width: {{ s.max_width }}px; margin: 0 auto; padding: 0 16px; }
+
+  .bb-heading {
+    text-align: center;
+    margin: 0 0 20px;
+    font-size: {{ s.heading_size }}px;
+    line-height: 1.2;
+  }
+
+  /* ---------- filter tabs ---------- */
+  .bb-tabs {
+    display: flex; flex-wrap: wrap; justify-content: center;
+    gap: 10px; margin-bottom: 24px;
+  }
+  .bb-tab {
+    appearance: none; cursor: pointer;
+    border: 1px solid var(--bb-btn-bg);
+    background: transparent; color: var(--bb-btn-bg);
+    padding: 6px 16px; border-radius: 999px;
+    font-size: 15px; font-weight: 500; letter-spacing: .01em;
+    transition: background .18s ease, color .18s ease;
+  }
+  .bb-tab[aria-selected="true"] { background: var(--bb-btn-bg); color: var(--bb-btn-text); }
+
+  /* ---------- grid ---------- */
+  .bb-grid {
+    display: grid;
+    grid-template-columns: repeat({{ s.cols_mobile }}, minmax(0, 1fr));
+    gap: var(--bb-gap);
+  }
+  @media (min-width: 750px) {
+    .bb-grid { grid-template-columns: repeat({{ s.cols_desktop }}, minmax(0, 1fr)); gap: 20px; }
+  }
+
+  .bb-card {
+    border: 1px solid rgba(0,0,0,.08);
+    border-radius: var(--bb-card-radius);
+    overflow: hidden;
+    background: #fff;
+    display: flex; flex-direction: column;
+  }
+  .bb-card[hidden] { display: none; }
+  .bb-card { height: 100%; }
+
+  .bb-media { position: relative; aspect-ratio: 1 / 1; background: #f6f6f6; }
+  .bb-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .bb-eye {
+    position: absolute; top: 10px; right: 10px; z-index: 2;
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 0; cursor: pointer;
+    background: rgba(255,255,255,.92);
+    display: grid; place-items: center;
+    box-shadow: 0 1px 4px rgba(0,0,0,.18);
+  }
+  .bb-eye svg { width: 18px; height: 18px; }
+
+  .bb-info { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+  .bb-title {
+    margin: 0; font-size: 14px; font-weight: 400; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 2.7em; /* reserve both lines so cards line up */
+  }
+  /* Prices never break mid-number; sale price leads, compare-at trails muted. */
+  .bb-price {
+    margin: -4px 0 0; font-size: 13px;
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
+  }
+  .bb-price-now { font-weight: 600; white-space: nowrap; }
+  .bb-price s { opacity: .5; font-size: 12px; white-space: nowrap; }
+
+  .bb-add {
+    margin-top: auto;
+    width: 100%; border: 0; cursor: pointer;
+    padding: 13px 10px; border-radius: var(--bb-radius);
+    background: var(--bb-btn-bg); color: var(--bb-btn-text);
+    font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    white-space: nowrap;
+    transition: opacity .18s ease, background .18s ease;
+  }
+  .bb-add:hover { opacity: .88; }
+  .bb-add[data-state="added"] { background: var(--bb-added-bg); color: var(--bb-added-text); }
+  .bb-add:disabled { opacity: .45; cursor: not-allowed; }
+
+  @media (max-width: 749px) {
+    .bb-modal { padding: 12px; }
+    .bb-modal-box { max-width: calc(100vw - 24px); max-height: 90dvh; padding: 16px; border-radius: 12px; }
+    .bb-modal-close { top: 8px; right: 8px; width: 30px; height: 30px; font-size: 16px; }
+    .bb-qv { gap: 14px; }
+    .bb-qv-title { font-size: 18px; padding-right: 34px; }
+    .bb-qv-price { font-size: 17px; margin-bottom: 12px; }
+    .bb-qv-desc { font-size: 13px; max-height: 140px; margin-bottom: 14px; }
+    .bb-qv-thumbs img { width: 48px; height: 48px; }
+    .bb-modal-cta { padding: 14px; font-size: 13px; }
+
+    .bb-info { padding: 10px 10px 12px; gap: 8px; }
+    .bb-title { font-size: 13px; }
+    .bb-price { font-size: 12.5px; }
+    .bb-price s { font-size: 11.5px; }
+    .bb-add { font-size: 11px; letter-spacing: .03em; padding: 12px 6px; }
+  }
+
+  .bb-sentinel { display: grid; place-items: center; min-height: 60px; margin-top: 20px; }
+  .bb-sentinel[hidden] { display: none; }
+  .bb-spinner--dark { border-color: rgba(0,0,0,.15); border-top-color: var(--bb-btn-bg); }
+
+  /* ---------- sticky bar ---------- */
+  .bb-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: var(--bb-bar-bg); color: var(--bb-bar-text);
+    border-top: 1px solid rgba(0,0,0,.08);
+    box-shadow: 0 -4px 20px rgba(0,0,0,.08);
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    transform: translateY(0);
+    transition: transform .28s ease;
+  }
+  .bb-bar[data-empty="true"][data-hide-empty="true"] { transform: translateY(110%); }
+
+  .bb-bar-inner {
+    max-width: {{ s.max_width }}px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+
+  .bb-slots { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; overflow-x: auto; padding: 6px 4px 2px; }
+  .bb-slots::-webkit-scrollbar { height: 0; }
+
+  .bb-slot {
+    position: relative; flex: 0 0 auto;
+    width: 52px; height: 52px; border-radius: 8px;
+    border: 1px dashed rgba(0,0,0,.28);
+    display: grid; place-items: center;
+    font-size: 20px; color: rgba(0,0,0,.35);
+    background: rgba(0,0,0,.02);
+  }
+  .bb-slot.is-filled { border: 1px solid rgba(0,0,0,.55); border-style: solid; background: #fff; padding: 2px; }
+  .bb-slot img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
+  .bb-slot.is-free { border-color: var(--bb-accent); box-shadow: 0 0 0 1px var(--bb-accent) inset; }
+  .bb-slot-free {
+    position: absolute; left: 2px; bottom: 2px;
+    padding: 2px 4px; border-radius: 4px;
+    background: var(--bb-accent); color: #fff;
+    font-size: 9px; line-height: 1; font-weight: 700; letter-spacing: .04em;
+    pointer-events: none;
+  }
+  .bb-slot-remove {
+    position: absolute; top: -5px; right: -5px; z-index: 2;
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 1.5px solid var(--bb-bar-bg); cursor: pointer;
+    background: #111; color: #fff; font-size: 11px; line-height: 1;
+    display: grid; place-items: center;
+    padding: 0; box-shadow: 0 1px 3px rgba(0,0,0,.3);
+  }
+  .bb-remaining { flex: 0 0 auto; font-size: 13px; opacity: .75; padding: 0 6px; }
+
+  .bb-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .bb-offer { font-size: 15px; font-weight: 600; }
+  .bb-totals { font-size: 15px; white-space: nowrap; }
+  .bb-totals s { opacity: .5; margin-right: 8px; font-weight: 400; }
+  .bb-save { color: var(--bb-accent); font-size: 13px; font-weight: 600; }
+
+  .bb-actions { display: flex; gap: 10px; }
+  .bb-actions button {
+    flex: 1; border: 0; cursor: pointer;
+    padding: 15px 12px; border-radius: var(--bb-radius);
+    background: var(--bb-btn-bg); color: var(--bb-btn-text);
+    font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  }
+  .bb-actions button:disabled { opacity: .45; cursor: not-allowed; }
+  .bb-actions .bb-checkout { background: var(--bb-accent); }
+  .bb-actions button[hidden] { display: none; }
+
+  @media (min-width: 750px) {
+    .bb-bar-inner { flex-direction: row; align-items: center; gap: 24px; }
+    .bb-slots { flex: 1; }
+    .bb-summary { flex-direction: column; align-items: flex-end; gap: 2px; }
+    .bb-actions { flex: 0 0 auto; width: 420px; }
+  }
+
+  /* ---------- modals ---------- */
+  .bb-modal {
+    position: fixed; inset: 0; z-index: 60;
+    display: none; align-items: center; justify-content: center;
+    padding: 16px;
+  }
+  .bb-modal[open], .bb-modal.is-open { display: flex; }
+  .bb-modal-veil { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  .bb-modal-box {
+    position: relative; z-index: 1;
+    background: #fff; border-radius: 14px;
+    width: 100%; max-width: min(900px, calc(100vw - 32px));
+    max-height: 88vh; overflow-y: auto; overflow-x: hidden;
+    padding: 22px;
+  }
+  .bb-modal-box img { max-width: 100%; }
+  .bb-modal-close {
+    position: absolute; top: 12px; right: 12px;
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid rgba(0,0,0,.12); background: #fff;
+    cursor: pointer; font-size: 18px; line-height: 1;
+  }
+
+  .bb-qv { display: grid; gap: 20px; min-width: 0; }
+  .bb-qv > * { min-width: 0; }
+  @media (min-width: 750px) { .bb-qv { grid-template-columns: 1fr 1fr; } }
+  .bb-qv-main { aspect-ratio: 1/1; background: #f6f6f6; border-radius: 10px; overflow: hidden; }
+  .bb-qv-main img { width: 100%; height: 100%; object-fit: cover; }
+  .bb-qv-thumbs { display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; }
+  .bb-qv-thumbs img {
+    width: 58px; height: 58px; object-fit: cover; border-radius: 6px;
+    border: 1px solid rgba(0,0,0,.1); cursor: pointer; flex: 0 0 auto;
+  }
+  .bb-qv-thumbs img[aria-current="true"] { border-color: #111; border-width: 2px; }
+  .bb-qv-title { margin: 0 0 8px; font-size: 22px; line-height: 1.25; overflow-wrap: anywhere; }
+  .bb-qv-price { font-size: 20px; margin: 0 0 18px; }
+  .bb-qv-price s { opacity: .5; font-size: 16px; margin-right: 8px; }
+  .bb-qv-desc { font-size: 14px; line-height: 1.6; max-height: 190px; overflow-y: auto; margin-bottom: 18px; }
+
+  .bb-opt { margin-bottom: 16px; }
+  .bb-opt-name { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .bb-opt-values { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bb-opt-values button {
+    border: 1px solid rgba(0,0,0,.2); background: #fff; cursor: pointer;
+    padding: 9px 16px; border-radius: 6px; font-size: 13px;
+  }
+  .bb-opt-values button[aria-pressed="true"] { border-color: #111; border-width: 2px; padding: 8px 15px; }
+  .bb-opt-values button:disabled { opacity: .35; text-decoration: line-through; cursor: not-allowed; }
+
+  .bb-modal-cta {
+    width: 100%; border: 0; cursor: pointer;
+    padding: 16px; border-radius: var(--bb-radius);
+    background: var(--bb-btn-bg); color: var(--bb-btn-text);
+    font-size: 14px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  }
+  .bb-modal-cta:disabled { opacity: .45; cursor: not-allowed; }
+
+  .bb-success { text-align: center; max-width: 420px; }
+  .bb-success h3 { margin: 8px 0 18px; font-size: 20px; }
+  .bb-success .bb-success-actions { display: flex; gap: 10px; }
+  .bb-success .bb-success-actions a,
+  .bb-success .bb-success-actions button {
+    flex: 1; text-align: center; text-decoration: none;
+    padding: 14px; border-radius: var(--bb-radius); font-size: 13px;
+    font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+    border: 1px solid var(--bb-btn-bg); cursor: pointer;
+  }
+  .bb-success .bb-sec { background: transparent; color: var(--bb-btn-bg); }
+  .bb-success .bb-pri { background: var(--bb-btn-bg); color: var(--bb-btn-text); }
+
+  .bb-toast {
+    position: fixed; bottom: 170px; left: 50%; transform: translateX(-50%);
+    background: #111; color: #fff; padding: 11px 20px; border-radius: 999px;
+    font-size: 13px; z-index: 70; opacity: 0; pointer-events: none;
+    transition: opacity .25s ease;
+  }
+  .bb-toast.is-on { opacity: 1; }
+
+  .bb-spinner {
+    width: 22px; height: 22px; border-radius: 50%;
+    border: 2px solid rgba(255,255,255,.35); border-top-color: #fff;
+    animation: bb-spin .7s linear infinite; display: inline-block; vertical-align: middle;
+  }
+  @keyframes bb-spin { to { transform: rotate(360deg); } }
+</style>
+
+<section
+  id="bb-{{ section.id }}"
+  class="bundle-builder"
+  data-bundle-builder
+  data-section-id="{{ section.id }}"
+  data-bundle-size="{{ req }}"
+  data-discount-type="{{ s.discount_type }}"
+  data-discount-value="{{ s.discount_value }}"
+  data-money-format="{{ shop.money_format | escape }}"
+  data-sr-selector="{{ s.shiprocket_selector | escape }}"
+>
+  <div class="bb-wrap">
+
+    {%- if s.heading != blank -%}
+      <h2 class="bb-heading">{{ s.heading }}</h2>
+    {%- endif -%}
+
+    {%- if section.blocks.size > 0 -%}
+      <div class="bb-tabs" role="tablist">
+        <button type="button" class="bb-tab" role="tab" aria-selected="true" data-filter="*">
+          {{ s.all_label }}
+        </button>
+        {%- for block in section.blocks -%}
+          {%- if block.settings.filter_collection != blank -%}
+            <button
+              type="button"
+              class="bb-tab"
+              role="tab"
+              aria-selected="false"
+              data-filter="{{ block.settings.filter_collection.handle }}"
+              {{ block.shopify_attributes }}
+            >{{ block.settings.label | default: block.settings.filter_collection.title }}</button>
+          {%- endif -%}
+        {%- endfor -%}
+      </div>
+    {%- endif -%}
+
+    {%- paginate coll.products by s.per_page -%}
+      <div class="bb-grid" data-bb-grid>
+        {%- for product in coll.products -%}
+          {%- liquid
+            assign v = product.selected_or_first_available_variant
+            assign coll_handles = ''
+            for c in product.collections
+              assign coll_handles = coll_handles | append: c.handle | append: ','
+            endfor
+          -%}
+          <div
+            class="bb-card"
+            data-bb-card
+            data-handle="{{ product.handle }}"
+            data-collections="{{ coll_handles | escape }}"
+          >
+            <div class="bb-media">
+              {%- if s.show_quickview -%}
+                <button type="button" class="bb-eye" data-bb-quickview aria-label="Quick view {{ product.title | escape }}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                    <path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12Z"/>
+                    <circle cx="12" cy="12" r="3.2"/>
+                  </svg>
+                </button>
+              {%- endif -%}
+              {%- if product.featured_image -%}
+                <img
+                  src="{{ product.featured_image | image_url: width: 500 }}"
+                  srcset="{{ product.featured_image | image_url: width: 300 }} 300w,
+                          {{ product.featured_image | image_url: width: 500 }} 500w,
+                          {{ product.featured_image | image_url: width: 700 }} 700w"
+                  sizes="(min-width: 750px) 300px, 45vw"
+                  alt="{{ product.featured_image.alt | escape }}"
+                  width="{{ product.featured_image.width }}"
+                  height="{{ product.featured_image.height }}"
+                  loading="lazy"
+                >
+              {%- endif -%}
+            </div>
+
+            <div class="bb-info">
+              <h3 class="bb-title">{{ product.title }}</h3>
+              {%- if s.show_price -%}
+                <p class="bb-price">
+                  <span class="bb-price-now">{{ product.price | money }}</span>
+                  {%- if product.compare_at_price > product.price -%}
+                    <s>{{ product.compare_at_price | money }}</s>
+                  {%- endif -%}
+                </p>
+              {%- endif -%}
+              <button
+                type="button"
+                class="bb-add"
+                data-bb-add
+                data-state="idle"
+                data-product-id="{{ product.id }}"
+                data-variant-id="{{ v.id }}"
+                data-variant-count="{{ product.variants.size }}"
+                data-price="{{ product.price }}"
+                data-title="{{ product.title | escape }}"
+                data-image="{{ product.featured_image | image_url: width: 160 }}"
+                data-available="{{ product.available }}"
+                {% unless product.available %}disabled{% endunless %}
+              >
+                {% if product.available %}{{ s.add_label }}{% else %}{{ s.soldout_label }}{% endif %}
+              </button>
+            </div>
+          </div>
+        {%- else -%}
+          <p>No products in this collection yet.</p>
+        {%- endfor -%}
+      </div>
+
+      {%- if paginate.pages > 1 -%}
+        <div
+          class="bb-sentinel"
+          data-bb-sentinel
+          data-next-page="2"
+          data-total-pages="{{ paginate.pages }}"
+          data-base-url="{{ coll.url }}"
+          aria-hidden="true"
+        >
+          <span class="bb-spinner bb-spinner--dark" data-bb-sentinel-spinner hidden></span>
+        </div>
+      {%- endif -%}
+    {%- endpaginate -%}
+  </div>
+
+  <!-- sticky bar -->
+  <div class="bb-bar" data-bb-bar data-empty="true" data-hide-empty="{{ s.hide_bar_when_empty }}">
+    <div class="bb-bar-inner">
+      <div class="bb-slots" data-bb-slots></div>
+
+      <div class="bb-summary">
+        <div>
+          <div class="bb-offer" data-bb-offer>{{ s.offer_text }}</div>
+          <div class="bb-save" data-bb-save hidden></div>
+        </div>
+        <div class="bb-totals" data-bb-totals></div>
+      </div>
+
+      <div class="bb-actions">
+        <button type="button" class="bb-addbox" data-bb-addbox {% unless s.show_addbox %}hidden{% endunless %} disabled>
+          {{ s.addbox_label }}
+        </button>
+        <button type="button" class="bb-checkout" data-bb-checkout disabled>
+          {{ s.checkout_label }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- variant modal -->
+  <div class="bb-modal" data-bb-variant-modal aria-hidden="true">
+    <div class="bb-modal-veil" data-bb-close></div>
+    <div class="bb-modal-box" style="max-width:min(460px, calc(100vw - 32px))" role="dialog" aria-modal="true">
+      <button type="button" class="bb-modal-close" data-bb-close aria-label="Close">&times;</button>
+      <h3 class="bb-qv-title" data-bb-vm-title></h3>
+      <p class="bb-qv-price" data-bb-vm-price></p>
+      <div data-bb-vm-options></div>
+      <button type="button" class="bb-modal-cta" data-bb-vm-cta disabled>{{ s.add_label }}</button>
+    </div>
+  </div>
+
+  <!-- quick view modal -->
+  <div class="bb-modal" data-bb-quickview-modal aria-hidden="true">
+    <div class="bb-modal-veil" data-bb-close></div>
+    <div class="bb-modal-box" role="dialog" aria-modal="true">
+      <button type="button" class="bb-modal-close" data-bb-close aria-label="Close">&times;</button>
+      <div class="bb-qv">
+        <div>
+          <div class="bb-qv-main" data-bb-qv-main></div>
+          <div class="bb-qv-thumbs" data-bb-qv-thumbs></div>
+        </div>
+        <div>
+          <h3 class="bb-qv-title" data-bb-qv-title></h3>
+          <p class="bb-qv-price" data-bb-qv-price></p>
+          <div data-bb-qv-options></div>
+          <div class="bb-qv-desc" data-bb-qv-desc></div>
+          <button type="button" class="bb-modal-cta" data-bb-qv-cta>{{ s.add_label }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- success modal -->
+  <div class="bb-modal" data-bb-success-modal aria-hidden="true">
+    <div class="bb-modal-veil" data-bb-close></div>
+    <div class="bb-modal-box bb-success" role="dialog" aria-modal="true">
+      <button type="button" class="bb-modal-close" data-bb-close aria-label="Close">&times;</button>
+      <h3>{{ s.success_text }}</h3>
+      <div class="bb-success-actions">
+        <button type="button" class="bb-sec" data-bb-close>{{ s.continue_label }}</button>
+        <a class="bb-pri" href="{{ routes.cart_url }}">{{ s.viewcart_label }}</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="bb-toast" data-bb-toast></div>
+</section>
+
+<script>
+(function () {
+  var root = document.getElementById('bb-{{ section.id }}');
+  if (!root || root.dataset.bbInit === '1') return;
+  root.dataset.bbInit = '1';
+
+  /* ---------- config ---------- */
+  var CFG = {
+    size: parseInt(root.dataset.bundleSize, 10) || 2,
+    dtype: root.dataset.discountType,
+    dval: parseFloat(root.dataset.discountValue) || 0,
+    money: root.dataset.moneyFormat,
+    srSelector: root.dataset.srSelector
+  };
+
+  var L = {
+    add: {{ s.add_label | json }},
+    added: {{ s.added_label | json }},
+    addbox: {{ s.addbox_label | json }},
+    checkout: {{ s.checkout_label | json }},
+    offer: {{ s.offer_text | json }},
+    remaining: {{ s.remaining_text | json }},
+    full: {{ s.full_text | json }},
+    save: {{ s.save_label | json }}
+  };
+
+  /* ---------- state ----------
+     Local only. Items sit here — and nowhere else — until the shopper
+     presses "Add box to cart" or "Checkout". The Shopify cart is never
+     written to while the bundle is being built.
+  ---------------------------- */
+  var state = []; // [{variantId, productId, title, image, price, handle}]
+
+  var BID = 'bundle-{{ section.id }}';
+  var ROOT_URL = (window.Shopify && Shopify.routes && Shopify.routes.root) ? Shopify.routes.root : '/';
+
+  var flushing = false;
+
+  /* ---------- helpers ---------- */
+  function money(cents) {
+    var n = (cents / 100);
+    var str = n.toLocaleString('en-IN', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+    return '₹' + str;
+  }
+
+  function toast(msg) {
+    var t = root.querySelector('[data-bb-toast]');
+    t.textContent = msg;
+    t.classList.add('is-on');
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.classList.remove('is-on'); }, 1800);
+  }
+
+  function subtotal() {
+    return state.reduce(function (a, i) { return a + i.price; }, 0);
+  }
+
+  /* Buy X pay for Y — the cheapest item(s) in a full bundle are free.
+     discount_value is the paid quantity Y, so one group is Y + 1 products
+     and a bundle of CFG.size yields floor(size / (Y + 1)) free items.
+     Y = 2 with a size of 3 gives the classic "buy 3, pay for 2". */
+  function freeCount() {
+    if (CFG.dtype !== 'cheapest_free') return 0;
+    var pay = Math.floor(CFG.dval);
+    // A blank or invalid "Discount value" falls back to paying for all but one,
+    // i.e. a plain buy-N-get-the-cheapest-free instead of silently no offer.
+    if (!(pay > 0)) pay = CFG.size - 1;
+    if (pay < 1) return 0;
+    var n = Math.floor(CFG.size / (pay + 1));
+    return Math.max(0, Math.min(n, state.length - 1));
+  }
+
+  // Indices of the lowest-priced items in the bundle, cheapest first.
+  function freeIndices() {
+    if (state.length < CFG.size) return [];
+    var n = freeCount();
+    if (n < 1) return [];
+    return state
+      .map(function (i, idx) { return { idx: idx, price: i.price }; })
+      .sort(function (a, b) { return a.price - b.price || a.idx - b.idx; })
+      .slice(0, n)
+      .map(function (o) { return o.idx; });
+  }
+
+  function discounted(sub) {
+    if (state.length < CFG.size) return sub;
+    if (CFG.dtype === 'percent') return Math.round(sub * (1 - CFG.dval / 100));
+    if (CFG.dtype === 'fixed_total') return Math.round(CFG.dval * 100);
+    if (CFG.dtype === 'amount_off') return Math.max(0, sub - Math.round(CFG.dval * 100));
+    if (CFG.dtype === 'cheapest_free') {
+      return Math.max(0, freeIndices().reduce(function (a, idx) { return a - state[idx].price; }, sub));
+    }
+    return sub;
+  }
+
+  function openModal(el) { el.classList.add('is-open'); el.setAttribute('aria-hidden', 'false'); document.body.style.overflow = 'hidden'; }
+  function closeModal(el) { el.classList.remove('is-open'); el.setAttribute('aria-hidden', 'true'); document.body.style.overflow = ''; }
+  function closeAll() {
+    root.querySelectorAll('.bb-modal').forEach(function (m) { closeModal(m); });
+  }
+
+  function notifyCart() {
+    document.dispatchEvent(new CustomEvent('cart:updated'));
+    document.dispatchEvent(new CustomEvent('cart:refresh', { bubbles: true }));
+  }
+
+  /* ---------- render ---------- */
+  function syncCardButtons() {
+    var ids = state.map(function (i) { return String(i.productId); });
+    root.querySelectorAll('[data-bb-add]').forEach(function (btn) {
+      var on = ids.indexOf(btn.dataset.productId) > -1;
+      btn.dataset.state = on ? 'added' : 'idle';
+      if (btn.dataset.available === 'true') {
+        btn.textContent = on ? L.added : L.add;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function render() {
+    var bar = root.querySelector('[data-bb-bar]');
+    var slots = root.querySelector('[data-bb-slots]');
+    var totals = root.querySelector('[data-bb-totals]');
+    var offer = root.querySelector('[data-bb-offer]');
+    var saveEl = root.querySelector('[data-bb-save]');
+    var addbox = root.querySelector('[data-bb-addbox]');
+    var checkout = root.querySelector('[data-bb-checkout]');
+
+    bar.dataset.empty = state.length === 0 ? 'true' : 'false';
+
+    var html = '';
+    var freeIdx = freeIndices();
+    state.forEach(function (item, i) {
+      var isFree = freeIdx.indexOf(i) !== -1;
+      html += '<div class="bb-slot is-filled' + (isFree ? ' is-free' : '') + '">' +
+                '<img src="' + item.image + '" alt="">' +
+                (isFree ? '<span class="bb-slot-free">FREE</span>' : '') +
+                '<button type="button" class="bb-slot-remove" data-bb-remove="' + i + '" aria-label="Remove">&times;</button>' +
+              '</div>';
+    });
+
+    var left = Math.max(0, CFG.size - state.length);
+    if (left > 0) {
+      html += '<span class="bb-remaining">' + L.remaining.replace('{count}', left) + '</span>';
+      for (var j = 0; j < left; j++) html += '<div class="bb-slot">+</div>';
+    } else {
+      html += '<span class="bb-remaining">' + L.full + '</span>';
+    }
+    slots.innerHTML = html;
+
+    var sub = subtotal();
+    var fin = discounted(sub);
+
+    if (state.length === 0) {
+      totals.innerHTML = '';
+    } else if (fin < sub) {
+      totals.innerHTML = '<s>' + money(sub) + '</s><strong>' + money(fin) + '</strong>';
+    } else {
+      totals.innerHTML = '<strong>' + money(sub) + '</strong>';
+    }
+
+    if (fin < sub) {
+      saveEl.hidden = false;
+      saveEl.textContent = L.save.replace('{amount}', money(sub - fin));
+    } else {
+      saveEl.hidden = true;
+    }
+
+    offer.textContent = L.offer;
+
+    var ready = state.length >= CFG.size;
+    addbox.disabled = !ready || flushing;
+    checkout.disabled = !ready || flushing;
+
+    syncCardButtons();
+  }
+
+  /* ---------- local selection (no cart writes) ---------- */
+  function addItem(item) {
+    if (state.length >= CFG.size) { toast(L.full); return false; }
+    if (state.some(function (i) { return i.variantId === item.variantId; })) {
+      toast('Already in your bundle');
+      return false;
+    }
+    state.push(item);
+    render();
+    return true;
+  }
+
+  function removeByIndex(i) {
+    if (!state[i]) return;
+    state.splice(i, 1);
+    render();
+  }
+
+  function removeByProduct(productId) {
+    var idx = state.findIndex(function (i) { return String(i.productId) === String(productId); });
+    if (idx > -1) { removeByIndex(idx); return true; }
+    return false;
+  }
+
+  /* ---------- cart writes ----------
+     Only ever called from an explicit commit action.
+  ---------------------------------- */
+
+  /* Write the bundle to the cart: empty it first, then add all items in one
+     atomic request, so the resulting order is exactly the selected bundle.
+     Idempotent — a repeat commit (e.g. after a failed Shiprocket handoff)
+     rebuilds the same cart rather than duplicating lines. */
+  function flushToCart() {
+    if (state.length < CFG.size) {
+      return Promise.reject(new Error(L.remaining.replace('{count}', CFG.size - state.length)));
+    }
+    if (flushing) return Promise.reject(new Error('busy'));
+
+    flushing = true;
+    var items = state.map(function (i) {
+      return { id: i.variantId, quantity: 1, properties: { _bundle: BID } };
+    });
+
+    return fetch(ROOT_URL + 'cart/clear.js', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }
+    }).then(function () {
+      return fetch(ROOT_URL + 'cart/add.js', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ items: items })
+      });
+    }).then(function (r) {
+      if (!r.ok) return r.json().then(function (e) { throw new Error(e.description || 'Could not add to cart'); });
+      return r.json();
+    }).then(function (data) {
+      flushing = false;
+      notifyCart();
+      return data;
+    }).catch(function (e) {
+      flushing = false;
+      notifyCart();
+      throw e;
+    });
+  }
+
+  /* ---------- product fetch cache ---------- */
+  var cache = {};
+  function getProduct(handle) {
+    if (cache[handle]) return Promise.resolve(cache[handle]);
+    return fetch(ROOT_URL + 'products/' + handle + '.js')
+      .then(function (r) { return r.json(); })
+      .then(function (p) { cache[handle] = p; return p; });
+  }
+
+  /* ---------- option picker (shared by both modals) ---------- */
+  function buildOptions(product, container, onChange) {
+    var chosen = product.options.map(function (_, i) {
+      var v = product.variants.find(function (x) { return x.available; }) || product.variants[0];
+      return v.options[i];
+    });
+
+    function variantFor(sel) {
+      return product.variants.find(function (v) {
+        return v.options.every(function (o, i) { return o === sel[i]; });
+      });
+    }
+
+    function paint() {
+      container.innerHTML = '';
+      product.options.forEach(function (optName, oi) {
+        var name = typeof optName === 'string' ? optName : optName.name;
+        var values = product.options_with_values
+          ? product.options_with_values[oi].values.map(function (v) { return typeof v === 'string' ? v : v.name; })
+          : Array.from(new Set(product.variants.map(function (v) { return v.options[oi]; })));
+
+        var wrap = document.createElement('div');
+        wrap.className = 'bb-opt';
+        wrap.innerHTML = '<div class="bb-opt-name">' + name + '</div>';
+        var row = document.createElement('div');
+        row.className = 'bb-opt-values';
+
+        values.forEach(function (val) {
+          var test = chosen.slice();
+          test[oi] = val;
+          var match = variantFor(test);
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = val;
+          b.setAttribute('aria-pressed', chosen[oi] === val ? 'true' : 'false');
+          if (!match || !match.available) b.disabled = true;
+          b.addEventListener('click', function () {
+            chosen[oi] = val;
+            paint();
+            onChange(variantFor(chosen));
+          });
+          row.appendChild(b);
+        });
+
+        wrap.appendChild(row);
+        container.appendChild(wrap);
+      });
+    }
+
+    paint();
+    onChange(variantFor(chosen));
+  }
+
+  /* ---------- variant modal ---------- */
+  var vm = root.querySelector('[data-bb-variant-modal]');
+  var vmCta = vm.querySelector('[data-bb-vm-cta]');
+  var vmCurrent = null;
+
+  function openVariantModal(handle, productId) {
+    vm.querySelector('[data-bb-vm-title]').textContent = '…';
+    vm.querySelector('[data-bb-vm-price]').textContent = '';
+    vm.querySelector('[data-bb-vm-options]').innerHTML = '';
+    vmCta.disabled = true;
+    openModal(vm);
+
+    getProduct(handle).then(function (p) {
+      vm.querySelector('[data-bb-vm-title]').textContent = p.title;
+      buildOptions(p, vm.querySelector('[data-bb-vm-options]'), function (variant) {
+        vmCurrent = variant ? {
+          variantId: variant.id,
+          productId: productId,
+          title: p.title,
+          image: (variant.featured_image && variant.featured_image.src) || p.featured_image || '',
+          price: variant.price,
+          handle: handle
+        } : null;
+        vm.querySelector('[data-bb-vm-price]').textContent = variant ? money(variant.price) : '';
+        vmCta.disabled = !variant || !variant.available;
+      });
+    });
+  }
+
+  vmCta.addEventListener('click', function () {
+    if (!vmCurrent) return;
+    if (addItem(vmCurrent)) closeModal(vm);
+  });
+
+  /* ---------- quick view modal ---------- */
+  var qv = root.querySelector('[data-bb-quickview-modal]');
+  var qvCta = qv.querySelector('[data-bb-qv-cta]');
+  var qvCurrent = null;
+
+  function openQuickView(handle, productId) {
+    qv.querySelector('[data-bb-qv-title]').textContent = '…';
+    qv.querySelector('[data-bb-qv-price]').textContent = '';
+    qv.querySelector('[data-bb-qv-desc]').innerHTML = '';
+    qv.querySelector('[data-bb-qv-main]').innerHTML = '';
+    qv.querySelector('[data-bb-qv-thumbs]').innerHTML = '';
+    qv.querySelector('[data-bb-qv-options]').innerHTML = '';
+    openModal(qv);
+
+    getProduct(handle).then(function (p) {
+      qv.querySelector('[data-bb-qv-title]').textContent = p.title;
+      qv.querySelector('[data-bb-qv-desc]').innerHTML = p.description || '';
+
+      var main = qv.querySelector('[data-bb-qv-main]');
+      var thumbs = qv.querySelector('[data-bb-qv-thumbs]');
+
+      function setMain(src) {
+        main.innerHTML = src ? '<img src="' + src + '" alt="">' : '';
+        thumbs.querySelectorAll('img').forEach(function (t) {
+          t.setAttribute('aria-current', t.dataset.src === src ? 'true' : 'false');
+        });
+      }
+
+      (p.images || []).forEach(function (src) {
+        var t = document.createElement('img');
+        t.src = src;
+        t.dataset.src = src;
+        t.alt = '';
+        t.loading = 'lazy';
+        t.addEventListener('click', function () { setMain(src); });
+        thumbs.appendChild(t);
+      });
+      setMain(p.images && p.images[0]);
+
+      var multi = p.variants.length > 1;
+      if (multi) {
+        buildOptions(p, qv.querySelector('[data-bb-qv-options]'), function (variant) {
+          qvCurrent = variant ? {
+            variantId: variant.id, productId: productId, title: p.title,
+            image: (variant.featured_image && variant.featured_image.src) || p.featured_image || '',
+            price: variant.price, handle: handle
+          } : null;
+          qv.querySelector('[data-bb-qv-price]').textContent = variant ? money(variant.price) : '';
+          qvCta.disabled = !variant || !variant.available;
+          if (variant && variant.featured_image) setMain(variant.featured_image.src);
+        });
+      } else {
+        var v0 = p.variants[0];
+        qvCurrent = {
+          variantId: v0.id, productId: productId, title: p.title,
+          image: p.featured_image || '', price: v0.price, handle: handle
+        };
+        qv.querySelector('[data-bb-qv-price]').textContent = money(v0.price);
+        qvCta.disabled = !v0.available;
+      }
+    });
+  }
+
+  qvCta.addEventListener('click', function () {
+    if (!qvCurrent) return;
+    if (addItem(qvCurrent)) closeModal(qv);
+  });
+
+  /* ---------- shiprocket trigger ----------
+     Shiprocket (Fastrr) is loaded globally by snippets/sr-checkout.liquid, and
+     exposes window.shiprocketCheckoutEvents.buyCart(event) on every page. It
+     reads the cart itself when invoked, so calling it straight after the flush
+     opens their checkout — verified working on a collection page on 2026-08-26.
+
+     Do NOT go looking for a Shiprocket BUTTON here. Their button is injected
+     next to the theme's native checkout button, which only exists inside the
+     cart drawer once the cart is non-empty — so on a collection page there is
+     nothing to click, and an earlier build fell through to Shopify's native
+     checkout every time. The selector below is a last-resort fallback only.
+  ------------------------------------------ */
+  function findSrButton() {
+    var sels = (CFG.srSelector || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    for (var i = 0; i < sels.length; i++) {
+      var el = document.querySelector(sels[i]);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  /* Returns the route taken, or null when Shiprocket is genuinely unavailable. */
+  function openShiprocket() {
+    var sr = window.shiprocketCheckoutEvents;
+    if (sr && typeof sr.buyCart === 'function') {
+      try {
+        sr.buyCart(new MouseEvent('click', { bubbles: true }));
+        return 'api';
+      } catch (err) { /* fall through to the button */ }
+    }
+
+    var btn = findSrButton();
+    if (btn) {
+      btn.disabled = false;
+      btn.style.pointerEvents = 'auto';
+      btn.click();
+      return 'button';
+    }
+
+    return null;
+  }
+
+  /* ---------- actions ---------- */
+  function busy(btn, on, label) {
+    if (on) { btn.dataset.label = btn.textContent; btn.innerHTML = '<span class="bb-spinner"></span>'; btn.disabled = true; }
+    else { btn.textContent = label || btn.dataset.label; btn.disabled = false; }
+  }
+
+  /* Add box to cart — the first point at which anything reaches the cart. */
+  root.querySelector('[data-bb-addbox]').addEventListener('click', function () {
+    var btn = this;
+    busy(btn, true);
+    render();
+
+    flushToCart().then(function () {
+      busy(btn, false, L.addbox);
+      state = [];
+      render();
+      openModal(root.querySelector('[data-bb-success-modal]'));
+    }).catch(function (e) {
+      busy(btn, false, L.addbox);
+      render();
+      toast(e.message || 'Could not add to cart');
+    });
+  });
+
+  /* Checkout — flush to the cart, then hand off to Shiprocket. */
+  root.querySelector('[data-bb-checkout]').addEventListener('click', function () {
+    var btn = this;
+    busy(btn, true);
+    render();
+
+    flushToCart()
+      .then(function () {
+        var route = openShiprocket();
+        busy(btn, false, L.checkout);
+        render();
+        if (!route) window.location.href = ROOT_URL + 'checkout'; // Shiprocket down
+      })
+      .catch(function (e) {
+        busy(btn, false, L.checkout);
+        render();
+        toast(e.message || 'Something went wrong');
+      });
+  });
+
+  /* ---------- delegated events ---------- */
+  root.addEventListener('click', function (e) {
+    var addBtn = e.target.closest('[data-bb-add]');
+    if (addBtn && root.contains(addBtn)) {
+      if (addBtn.dataset.state === 'added') {
+        removeByProduct(addBtn.dataset.productId);
+        return;
+      }
+      var card = addBtn.closest('[data-bb-card]');
+      var handle = card.dataset.handle;
+      if (parseInt(addBtn.dataset.variantCount, 10) > 1) {
+        openVariantModal(handle, addBtn.dataset.productId);
+      } else {
+        addItem({
+          variantId: parseInt(addBtn.dataset.variantId, 10),
+          productId: addBtn.dataset.productId,
+          title: addBtn.dataset.title,
+          image: addBtn.dataset.image,
+          price: parseInt(addBtn.dataset.price, 10),
+          handle: handle
+        });
+      }
+      return;
+    }
+
+    var eye = e.target.closest('[data-bb-quickview]');
+    if (eye && root.contains(eye)) {
+      var c = eye.closest('[data-bb-card]');
+      openQuickView(c.dataset.handle, c.querySelector('[data-bb-add]').dataset.productId);
+      return;
+    }
+
+    var rm = e.target.closest('[data-bb-remove]');
+    if (rm) { removeByIndex(parseInt(rm.dataset.bbRemove, 10)); return; }
+
+    if (e.target.closest('[data-bb-close]')) { closeAll(); return; }
+
+    var tab = e.target.closest('.bb-tab');
+    if (tab) {
+      root.querySelectorAll('.bb-tab').forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
+      tab.setAttribute('aria-selected', 'true');
+      var f = tab.dataset.filter;
+      root.querySelectorAll('[data-bb-card]').forEach(function (card) {
+        var list = (card.dataset.collections || '').split(',').filter(Boolean);
+        card.hidden = f !== '*' && list.indexOf(f) === -1;
+      });
+      return;
+    }
+  });
+
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
+
+  /* ---------- infinite scroll ---------- */
+  (function () {
+    var sentinel = root.querySelector('[data-bb-sentinel]');
+    if (!sentinel || !('IntersectionObserver' in window)) return;
+
+    var loading = false;
+    var spinner = sentinel.querySelector('[data-bb-sentinel-spinner]');
+
+    function loadNext() {
+      if (loading) return;
+      var next = parseInt(sentinel.dataset.nextPage, 10);
+      var total = parseInt(sentinel.dataset.totalPages, 10);
+      if (next > total) { obs.disconnect(); sentinel.hidden = true; return; }
+
+      loading = true;
+      if (spinner) spinner.hidden = false;
+
+      fetch(sentinel.dataset.baseUrl + '?page=' + next + '&section_id={{ section.id }}')
+        .then(function (r) { return r.text(); })
+        .then(function (html) {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          var cards = doc.querySelectorAll('[data-bb-card]');
+          var grid = root.querySelector('[data-bb-grid]');
+          var active = root.querySelector('.bb-tab[aria-selected="true"]');
+          var f = active ? active.dataset.filter : '*';
+
+          cards.forEach(function (c) {
+            if (f !== '*') {
+              var list = (c.dataset.collections || '').split(',').filter(Boolean);
+              c.hidden = list.indexOf(f) === -1;
+            }
+            grid.appendChild(c);
+          });
+
+          sentinel.dataset.nextPage = next + 1;
+          syncCardButtons();
+          loading = false;
+          if (spinner) spinner.hidden = true;
+          if (next + 1 > total) { obs.disconnect(); sentinel.hidden = true; }
+        })
+        .catch(function () {
+          loading = false;
+          if (spinner) spinner.hidden = true;
+        });
+    }
+
+    var obs = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) loadNext(); });
+    }, { rootMargin: '600px 0px' });
+
+    obs.observe(sentinel);
+  })();
+
+  render();
+})();
+</script>
+
+{% schema %}
+{
+  "name": "Bundle Builder",
+  "tag": "section",
+  "class": "section-bundle-builder",
+  "settings": [
+    { "type": "header", "content": "Offer" },
+    { "type": "collection", "id": "collection", "label": "Products from collection", "info": "Leave empty to use the current collection." },
+    { "type": "range", "id": "bundle_size", "label": "Products required in bundle", "min": 2, "max": 12, "step": 1, "default": 2 },
+    {
+      "type": "select", "id": "discount_type", "label": "Discount type", "default": "percent",
+      "options": [
+        { "value": "percent", "label": "Percentage off" },
+        { "value": "fixed_total", "label": "Fixed bundle price" },
+        { "value": "amount_off", "label": "Fixed amount off" },
+        { "value": "cheapest_free", "label": "Buy X pay for Y (cheapest free)" },
+        { "value": "none", "label": "No discount shown" }
+      ],
+      "info": "Display only. The real discount is applied by Shiprocket."
+    },
+    { "type": "text", "id": "discount_value", "label": "Discount value", "default": "10", "info": "10 = 10% off, or 599 = ₹599 bundle price, or 200 = ₹200 off. For Buy X pay for Y: the paid quantity, e.g. 2 = buy 3 pay for 2." },
+
+    { "type": "header", "content": "Content" },
+    { "type": "text", "id": "heading", "label": "Heading", "default": "Pick any 2 & get flat 10% off" },
+    { "type": "text", "id": "offer_text", "label": "Offer line in bar", "default": "Buy 2 & Get 10% Off" },
+    { "type": "text", "id": "remaining_text", "label": "Remaining text", "default": "Add {count} more", "info": "Use {count}." },
+    { "type": "text", "id": "full_text", "label": "Bundle full text", "default": "Bundle ready" },
+    { "type": "text", "id": "save_label", "label": "Savings text", "default": "You save {amount}", "info": "Use {amount}." },
+    { "type": "text", "id": "success_text", "label": "Success message", "default": "Products added to cart!" },
+
+    { "type": "header", "content": "Button labels" },
+    { "type": "text", "id": "add_label", "label": "Add button", "default": "Add to bundle" },
+    { "type": "text", "id": "added_label", "label": "Added button", "default": "Added" },
+    { "type": "text", "id": "soldout_label", "label": "Sold out button", "default": "Sold out" },
+    { "type": "text", "id": "addbox_label", "label": "Add box to cart button", "default": "Add box to cart" },
+    { "type": "text", "id": "checkout_label", "label": "Checkout button", "default": "Checkout" },
+    { "type": "text", "id": "continue_label", "label": "Continue shopping", "default": "Continue shopping" },
+    { "type": "text", "id": "viewcart_label", "label": "View cart", "default": "View cart" },
+    { "type": "text", "id": "all_label", "label": "All tab label", "default": "All" },
+
+    { "type": "header", "content": "Colors" },
+    { "type": "color", "id": "btn_bg", "label": "Button background", "default": "#2E2A25" },
+    { "type": "color", "id": "btn_text", "label": "Button text", "default": "#FFFFFF" },
+    { "type": "color", "id": "added_bg", "label": "Added background", "default": "#C4B7A6" },
+    { "type": "color", "id": "added_text", "label": "Added text", "default": "#2E2A25" },
+    { "type": "color", "id": "bar_bg", "label": "Sticky bar background", "default": "#FAF7F2" },
+    { "type": "color", "id": "bar_text", "label": "Sticky bar text", "default": "#2E2A25" },
+    { "type": "color", "id": "accent", "label": "Accent / checkout button", "default": "#B08D57" },
+
+    { "type": "header", "content": "Layout" },
+    { "type": "range", "id": "cols_mobile", "label": "Columns (mobile)", "min": 1, "max": 3, "step": 1, "default": 2 },
+    { "type": "range", "id": "cols_desktop", "label": "Columns (desktop)", "min": 2, "max": 6, "step": 1, "default": 4 },
+    { "type": "range", "id": "per_page", "label": "Products per page", "min": 8, "max": 50, "step": 2, "default": 20 },
+    { "type": "range", "id": "max_width", "label": "Max width", "min": 800, "max": 1600, "step": 40, "default": 1280 },
+    { "type": "range", "id": "heading_size", "label": "Heading size", "min": 18, "max": 48, "step": 1, "default": 28 },
+    { "type": "range", "id": "radius", "label": "Button radius", "min": 0, "max": 30, "step": 1, "default": 6 },
+    { "type": "range", "id": "card_radius", "label": "Card radius", "min": 0, "max": 24, "step": 1, "default": 8 },
+    { "type": "range", "id": "padding_top", "label": "Padding top", "min": 0, "max": 80, "step": 4, "default": 32 },
+    { "type": "range", "id": "padding_bottom", "label": "Padding bottom", "min": 0, "max": 80, "step": 4, "default": 24 },
+
+    { "type": "header", "content": "Behaviour" },
+    { "type": "checkbox", "id": "show_quickview", "label": "Show quick view (eye) button", "default": true },
+    { "type": "checkbox", "id": "show_price", "label": "Show product price on card", "default": false },
+    { "type": "checkbox", "id": "show_addbox", "label": "Show 'Add box to cart' button", "default": true, "info": "Nothing reaches the cart until the shopper presses this or Checkout. Hiding it leaves Checkout as the only way to commit the bundle." },
+    { "type": "checkbox", "id": "hide_bar_when_empty", "label": "Hide sticky bar until first product added", "default": true },
+    { "type": "textarea", "id": "shiprocket_selector", "label": "Shiprocket button selector(s) — fallback only", "default": ".shiprocket-headless, button.sr-headless-checkout, button[name='sr-headless-button'], [data-shiprocket-checkout]", "info": "Only used if window.shiprocketCheckoutEvents.buyCart is missing. Comma-separated CSS selectors; first match is used." }
+  ],
+  "blocks": [
+    {
+      "type": "filter",
+      "name": "Filter tab",
+      "limit": 8,
+      "settings": [
+        { "type": "collection", "id": "filter_collection", "label": "Collection to filter by", "info": "Only products that belong to this collection stay visible when the tab is active." },
+        { "type": "text", "id": "label", "label": "Tab label", "info": "Leave blank to use the collection title." }
+      ]
+    }
+  ],
+  "presets": [{ "name": "Bundle Builder", "blocks": [] }]
+}
+{% endschema %}

@@ -1,0 +1,130 @@
+{{ 'blog-product-block.css' | asset_url | stylesheet_tag }}
+
+<div class="bpb-wrapper">
+  <div class="bpb-grid">
+    {% for block in section.blocks %}
+      {% if block.type == 'product_card' %}
+        {% assign p = block.settings.product %}
+        <div class="bpb-card" {{ block.shopify_attributes }}>
+          {% if p != blank %}
+
+            <a href="{{ p.url }}" class="bpb-image-link">
+              {% if p.featured_image %}
+                <img
+                  src="{{ p.featured_image | image_url: width: 800 }}"
+                  srcset="{{ p.featured_image | image_url: width: 400 }} 400w,
+                          {{ p.featured_image | image_url: width: 800 }} 800w"
+                  sizes="(min-width: 750px) 50vw, 100vw"
+                  loading="lazy"
+                  width="{{ p.featured_image.width }}"
+                  height="{{ p.featured_image.height }}"
+                  alt="{{ p.featured_image.alt | escape }}"
+                  class="bpb-image"
+                >
+              {% else %}
+                <div class="bpb-image bpb-image--placeholder"></div>
+              {% endif %}
+            </a>
+
+            <div class="bpb-content">
+              {% if block.settings.tag != blank %}
+                <span class="bpb-badge">{{ block.settings.tag }}</span>
+              {% endif %}
+
+              <a href="{{ p.url }}" class="bpb-title-link">
+                <h3 class="bpb-title">
+                  {{ block.settings.title | default: p.title }}
+                </h3>
+              </a>
+
+              <p class="bpb-description">
+                {{ block.settings.description | default: p.description | strip_html | truncate: 140 }}
+              </p>
+
+              {% if block.settings.attributes != blank %}
+                <p class="bpb-attributes">{{ block.settings.attributes }}</p>
+              {% endif %}
+
+              <div class="bpb-price">
+                {% if p.compare_at_price > p.price %}
+                  <span class="bpb-price-sale">{{ p.price | money }}</span>
+                  <span class="bpb-price-compare">{{ p.compare_at_price | money }}</span>
+                {% else %}
+                  <span class="bpb-price-regular">{{ p.price | money }}</span>
+                {% endif %}
+              </div>
+
+              <a href="{{ p.url }}" class="bpb-cta">
+                {{ block.settings.cta_text | default: 'Shop now' }} →
+              </a>
+            </div>
+
+          {% else %}
+            {% comment %} No product selected — render nothing visible, prevents broken card {% endcomment %}
+            <div class="bpb-card bpb-card--empty">
+              <p>Select a product in theme editor</p>
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+</div>
+
+{% schema %}
+{
+  "name": "Blog Product Block",
+  "settings": [],
+  "blocks": [
+    {
+      "type": "product_card",
+      "name": "Product Card",
+      "settings": [
+        {
+          "type": "product",
+          "id": "product",
+          "label": "Product"
+        },
+        {
+          "type": "text",
+          "id": "tag",
+          "label": "Tag / Fabric label",
+          "info": "e.g. Organic Linen, Bestseller"
+        },
+        {
+          "type": "text",
+          "id": "title",
+          "label": "Custom title (optional)",
+          "info": "Leave blank to use product title"
+        },
+        {
+          "type": "textarea",
+          "id": "description",
+          "label": "Custom description (optional)",
+          "info": "Leave blank to use product description"
+        },
+        {
+          "type": "text",
+          "id": "attributes",
+          "label": "Attribute tags (optional)",
+          "info": "Comma separated, e.g. Beach-to-brunch, Natural Co-ord"
+        },
+        {
+          "type": "text",
+          "id": "cta_text",
+          "label": "Button text",
+          "default": "Shop now"
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Blog Product Block",
+      "blocks": [
+        { "type": "product_card" }
+      ]
+    }
+  ]
+}
+{% endschema %}
